@@ -1,3 +1,10 @@
+# Change process
+
+- For behavior changes and bug fixes, investigate and explain the root cause first,
+  then present a concrete implementation proposal and wait for approval before
+  editing runtime, game, UI, or test code. Include the evidence and affected
+  surfaces in the explanation.
+
 # UI copy
 
 - Keep game and demo interfaces concise and in the game's style. Do not add

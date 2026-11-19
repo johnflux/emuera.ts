@@ -15,11 +15,7 @@ import { createApp } from "../src/server.js";
 import { emptyGame, indexScript } from "../src/loader.js";
 import { MemoryGlobalStore, MemorySaveStore } from "../src/storage.js";
 
-async function app() {
-  const root = await mkdtemp(path.join(tmpdir(), "era-live-test-"));
-  await Promise.all(["erb", "csv", "gui"].map(directory => mkdir(path.join(root, directory))));
-  const game = emptyGame(root);
-  const source = `@SYSTEM_TITLE
+async function app(source = `@SYSTEM_TITLE
 PRINTBUTTON "Choose seven", 7
 INPUT
 PRINTFORML Chose {RESULT}; count {FLAG:0}
@@ -32,7 +28,10 @@ RETURNF FLAG:0
 @FAIL
 #FUNCTION
 FLAG:0 += 1
-THROW test failure`;
+THROW test failure`) {
+  const root = await mkdtemp(path.join(tmpdir(), "era-live-test-"));
+  await Promise.all(["erb", "csv", "gui"].map(directory => mkdir(path.join(root, directory))));
+  const game = emptyGame(root);
   await writeFile(path.join(root, "erb", "live.ERB"), source);
   indexScript(game, source, "live.ERB");
   const saves = new MemorySaveStore();
@@ -134,6 +133,7 @@ test("configured live HTTP MCP reuses one approval across actions and mutations 
         await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "This pairing request is no longer available" }) });
       } else await route.continue();
     });
+
     await page.locator("#agent-allow").click();
     await page.locator("#agent-access[open]").waitFor();
     assert.equal(staleDecisions, 1, "an old decision must not be sent again on every poll");
@@ -210,6 +210,40 @@ test("configured live HTTP MCP reuses one approval across actions and mutations 
       jsonrpc: "2.0", id: 1, method: "initialize",
       params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "spam", version: "1" } },
     })).status, 429);
+  } finally {
+    await client.close();
+    await browser.close();
+    await server.close();
+  }
+});
+
+test("live MCP connection does not suspend blocking engine waits", { skip: !executablePath }, async () => {
+  const server = await app(`@SYSTEM_TITLE
+PRINTL Checking dialogues
+FOR LOCAL, 0, 10
+    AWAIT 1000
+NEXT
+PRINTL Loading complete
+INPUT`);
+  const browser = await chromium.launch({ executablePath: executablePath!, headless: true });
+  const page = await browser.newPage();
+  const client = new Client({ name: "blocking-wait-test", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(server.base + "/mcp"));
+  try {
+    const started = await (await server.post("/api/start", { mode: "game" })).json();
+    await page.goto(server.base);
+    await page.waitForFunction(() => !!window.eraQA && !window.eraQA.state().busy);
+    assert.equal(await page.evaluate(id => window.eraQA.resume(id), started.session), true);
+    await client.connect(transport);
+    await page.locator("#agent-access[open]").waitFor();
+    await page.locator("#agent-allow").click();
+    await page.waitForFunction(() => document.querySelector("#agent-status")?.textContent === "Connected: blocking-wait-test");
+    await page.getByText("Checking dialogues", { exact: true }).waitFor();
+    await page.waitForFunction(() => document.body.classList.contains("is-busy-visible"));
+    assert.equal(await page.locator("#submit").isDisabled(), true);
+    assert.equal(await page.locator("#status").textContent(), "Working...");
+    await page.getByText("Loading complete", { exact: true }).waitFor({ timeout: 15_000 });
+    assert.equal(await page.locator("#submit").isDisabled(), false);
   } finally {
     await client.close();
     await browser.close();

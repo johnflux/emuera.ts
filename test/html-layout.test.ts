@@ -2597,7 +2597,8 @@ test("timed mouse frames are capped at 60 FPS without changing longer waits or o
   const cleared: number[] = [];
   const input = { kind: "mousekey", timeout: 5 };
   const schedule = runInNewContext(`let timedWait;\n${source.slice(start, end)}\nscheduleTimedWait`, {
-    input, performance: { now: () => 0 },
+    input, qaMode: false, agentConnected: false, isAutomaticWait: () => false,
+    performance: { now: () => 0 },
     setTimeout: (_: () => void, delay: number) => { delays.push(delay); return delays.length; },
     clearTimeout: (handle: number) => cleared.push(handle), clearInterval() {},
   });

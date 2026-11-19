@@ -183,6 +183,10 @@ function rememberRun() {
 }
 let input = null;
 let busy = false;
+let automaticWaitActive = false;
+function isAutomaticWait(request = input) {
+  return !!request?.blocking && request.timeout != null;
+}
 const AUTO_ADVANCE_KEY = "era-typescript.auto-advance";
 const autoAdvanceToggle = document.querySelector("#auto-advance-toggle");
 autoAdvanceToggle.checked = !componentSample && localStorage.getItem(AUTO_ADVANCE_KEY) === "1";
@@ -279,7 +283,8 @@ const settingsLoaded = (async () => {
       const { installQaBridge } = await import("./qa.js");
       installQaBridge({
         state: () => ({
-          session, step, busy, rendering: terminal.hasAttribute("aria-busy"), game: runGame, input, render: qaRender,
+          session, step, busy: busy || automaticWaitActive, rendering: terminal.hasAttribute("aria-busy"),
+          game: runGame, input, render: qaRender,
           snapshot: qaSnapshot && {
             status: qaSnapshot.status, error: qaSnapshot.error, title: qaSnapshot.title,
             target: qaSnapshot.target, timeStopped: qaSnapshot.timeStopped,
@@ -298,7 +303,8 @@ const settingsLoaded = (async () => {
               autoAdvance.clear();
               clearTimedWait();
               encounterRun?.abort();
-            } else scheduleTimedWait();
+            }
+            scheduleTimedWait();
           },
           message,
         });
@@ -487,11 +493,22 @@ function endActivity() {
   activityChip.textContent = seconds(total);
   activityChip.title = `Last step took ${seconds(total)}: script ${seconds(script)}, render ${seconds(total - script)}`;
 }
+function endRequestActivity() {
+  if (isAutomaticWait()) {
+    automaticWaitActive = true;
+    activity.response = 0;
+    if (!activity.start) beginActivity();
+  } else {
+    automaticWaitActive = false;
+    endActivity();
+  }
+}
 function updateSendAppearance() {
   send.dataset.empty = String(!busy && !!input && input.kind !== "wait" && command.value === "");
 }
 
 function updateControls() {
+  const working = busy || automaticWaitActive;
   for (const button of terminal.querySelectorAll(".screen.is-active .era-title-continue")) {
     if (componentSample === "buttons") continue;
     button.setAttribute("aria-disabled", String(!continueAvailable));
@@ -512,11 +529,11 @@ function updateControls() {
   document.querySelector("#continue-hint").hidden = !autoAdvance.isPaused() || busy
     || input?.kind !== "wait" || !!input.blocking || !!input.timeout;
   const chatting = mainChatInput(input, terminal.querySelector(".screen.is-active .era-main-chat"));
-  terminal.classList.toggle("is-waiting", !busy && input?.kind === "wait");
+  terminal.classList.toggle("is-waiting", !working && input?.kind === "wait");
   // Timer refreshes keep the field enabled so typing and focus survive animation frames.
-  command.disabled = (busy && !expiring) || !input || !!input.blocking;
-  send.disabled = !input;
-  send.setAttribute("aria-disabled", String(busy || !input));
+  command.disabled = (working && !expiring) || !input || !!input.blocking;
+  send.disabled = !input || working;
+  send.setAttribute("aria-disabled", String(working || !input));
   send.textContent = input?.kind === "wait" ? "Continue" : "Send";
   updateSendAppearance();
   command.title = !input ? "Not waiting for input" : input.singleCharacter
@@ -536,7 +553,7 @@ function updateControls() {
     const value = input?.kind === "integer" && /^-?\d+$/.test(button.dataset.value) ? BigInt(button.dataset.value).toString() : button.dataset.value;
     const skyContinue = button.matches(".era-sky-dialog .era-wait-continue");
     const waitContinue = input?.kind === "wait" && skyContinue;
-    choiceControl(button).disabled = !button.closest(".screen.is-active, .island-root") || !!button.closest(".dialog-prompt-history") || button.classList.contains("is-stale") || (busy && !expiring) || !input || (input.kind === "wait" && !waitContinue) || !!input.blocking
+    choiceControl(button).disabled = !button.closest(".screen.is-active, .island-root") || !!button.closest(".dialog-prompt-history") || button.classList.contains("is-stale") || (working && !expiring) || !input || (input.kind === "wait" && !waitContinue) || !!input.blocking
       || (skyContinue && !waitContinue)
       || button.getAttribute("aria-disabled") === "true"
       || previewDisabled
@@ -2403,7 +2420,7 @@ function clearTimedWait() {
 }
 function scheduleTimedWait() {
   clearTimedWait();
-  if (qaMode || agentConnected) return;
+  if (qaMode || agentConnected && !isAutomaticWait()) return;
   if (!input?.timeout) return;
   const delay = input.kind === "mousekey" ? Math.max(input.timeout, FRAME_INTERVAL) : input.timeout;
   const deadline = performance.now() + delay;
@@ -2421,8 +2438,13 @@ async function expire() {
     return;
   }
   clearTimedWait();
+  const automatic = isAutomaticWait();
+  if (automatic && !automaticWaitActive) {
+    automaticWaitActive = true;
+    beginActivity();
+  }
   busy = true;
-  expiring = true;
+  expiring = !automatic;
   try {
     const snapshot = await api("/api/timeout", { session, step, columns: terminalColumns(), display: displaySettings(), client: clientState() });
     if (current === generation && !await deferScreen(snapshot, false, true))
@@ -2431,6 +2453,8 @@ async function expire() {
   finally {
     busy = false;
     expiring = false;
+    endRequestActivity();
+    scheduleTimedWait();
     updateControls();
     const queued = queuedSubmit;
     queuedSubmit = null;
@@ -2891,6 +2915,7 @@ async function renderSnapshot(snapshot, advanceScreen) {
     line().append(copy);
     currentLine = null;
   } else message(snapshot.status !== "waiting" ? "Execution finished."
+    : isAutomaticWait() ? "Working..."
     : input.kind === "wait" ? "Click or press Enter to continue."
     : input.kind === "mousekey" ? "Click, scroll or press a key." : `Waiting for ${input.kind} input.`);
   if (snapshot.quicksaveError) message(`Could not automatically quicksave: ${snapshot.quicksaveError}`, true);
@@ -3014,6 +3039,7 @@ async function terminalReady() {
 }
 /** Clears the run's client state before a new or resumed run is shown. */
 function resetRun() {
+  automaticWaitActive = false;
   pendingScreen = null;
   midday = null;
   autoAdvance.reset();
@@ -3070,7 +3096,7 @@ async function start(mode, game = runGame, debug = qaMode || debugPreferred()) {
     if (runGame) void loadMusicLibrary(runGame);
   }
   catch (error) { message(error.message, true); }
-  finally { busy = false; endActivity(); updateControls(); if (input) keyboardNavigation.focusInput(); runQueuedContinue(); }
+  finally { busy = false; endRequestActivity(); updateControls(); if (input) keyboardNavigation.focusInput(); runQueuedContinue(); }
 }
 /**
  * Reattaches to a session still running on the server (after a page reload, or when another tab moved it on) by
@@ -3109,7 +3135,7 @@ async function resume(id) {
     if (error.status !== 404) message(`Could not restore the current run: ${error.message}`, true);
   } finally {
     busy = false;
-    endActivity();
+    endRequestActivity();
     updateControls();
     if (input) keyboardNavigation.focusInput();
     if (restored) runQueuedContinue();
@@ -3219,7 +3245,7 @@ function routesToCharacter(value, selectedChoice, request, host) {
 async function submit(value, selectedChoice = null, automatic = false) {
   // Input made while an animation frame is loading is sent once that frame is shown.
   if (expiring) { queuedSubmit = { value, choice: selectedChoice?.dataset.value }; return; }
-  if (busy || !input || input.blocking) return;
+  if (busy || automaticWaitActive || !input || input.blocking) return;
   if (pendingScreen) {
     if (!automatic) await revealPendingScreen();
     return;
@@ -3249,7 +3275,7 @@ async function submit(value, selectedChoice = null, automatic = false) {
       message(`Could not chat: ${error.message}`, true);
     } finally {
       busy = false;
-      endActivity();
+      endRequestActivity();
       updateControls();
       if (input) keyboardNavigation.focusInput();
     }
@@ -3303,7 +3329,7 @@ async function submit(value, selectedChoice = null, automatic = false) {
   finally {
     busy = false;
     pending?.classList.remove("is-pending");
-    endActivity();
+    endRequestActivity();
     updateControls();
     const nameField = nameFocus && terminal.querySelector(`.screen.is-active input[aria-label="${nameFocus.label}"]`);
     if (nameField) {
@@ -3372,7 +3398,7 @@ async function refreshScreen(notice = "Updating the room...") {
   }
   finally {
     busy = false;
-    endActivity();
+    endRequestActivity();
     updateControls();
     if (input) keyboardNavigation.focusInput();
     if (skipRequested) void continueSkipping();
@@ -3839,7 +3865,7 @@ async function continueGame() {
       }
     } catch (error) {
       if (!staleTab(error)) message(`Could not continue: ${error.message}`, true);
-    } finally { busy = false; endActivity(); updateControls(); }
+    } finally { busy = false; endRequestActivity(); updateControls(); }
     if (result) await resume(result.session);
   } finally { pending?.classList.remove("is-pending"); }
 }
