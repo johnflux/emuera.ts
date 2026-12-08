@@ -151,15 +151,17 @@ Both options below are off by default and available under **Settings…**:
 - **Auto-copy game text** copies the latest printed output as plain text, before
   translation, for tools such as Luna Translator. Desktop builds use the native
   clipboard; browser builds need clipboard permission and may require focus.
-- **Settings… > Translation model…** configures a local OpenAI-compatible server. In LM
-  Studio, load your model (for example Gemma 3 12B), start its API server, set the
-  base URL to `http://127.0.0.1:1234/v1`, and use **Load models** to select its ID.
-  Save, then turn on **Local-model translation**. Translations appear below the
-  game output without changing game buttons or saves. Original text is sent only
-  to the configured localhost server. New output cancels an outdated translation.
+- Turn on **Model translation** to configure a local OpenAI-compatible model or
+  OpenRouter. For LM Studio, start its API server at `http://127.0.0.1:1234/v1`;
+  for OpenRouter, enter an API key. Use **Load models** to select a model ID.
+  Save, then turn on **Model translation** again. While enabled, **Translation
+  model…** lets you change its settings. Translations appear below the game
+  output without changing game buttons or saves. Local translation sends text
+  only to localhost; OpenRouter receives the game text. The OpenRouter key is
+  stored unencrypted in this browser. New output cancels an outdated translation.
 
-These settings are saved in the current browser. Local-model translation uses
-separate settings from character chat and disables the browser's on-device
+These settings are saved in the current browser. Model translation uses separate
+settings from character chat and disables the browser's on-device
 translation when switched on. **Translate Japanese** remains available for
 browsers with the on-device Translator API.
 

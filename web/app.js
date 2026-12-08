@@ -3939,6 +3939,7 @@ function showOutputTools({ config, text, translating, error }) {
   if (config) {
     document.querySelector("#clipboard-toggle").checked = config.clipboard;
     document.querySelector("#local-translate-toggle").checked = config.local;
+    document.querySelector("#local-translate-configure").disabled = !config.local;
     document.querySelector("#local-translation").hidden = !config.local;
   }
   if (text !== undefined) document.querySelector("#local-translation-text").textContent = text;
@@ -3954,10 +3955,19 @@ const translationFields = translationConfig.querySelector("form").elements;
 const translationConfigStatus = document.querySelector("#translation-config-status");
 function openTranslationConfig() {
   const config = outputTools.config();
-  for (const name of ["endpoint", "model", "language"]) translationFields[name].value = config[name];
+  for (const name of ["provider", "endpoint", "apiKey", "model", "language"]) translationFields[name].value = config[name];
+  translationFields.apiKey.placeholder = config.provider === "local" ? "Optional" : "Required";
   translationConfigStatus.textContent = "";
   translationConfig.showModal();
 }
+translationFields.provider.addEventListener("change", () => {
+  const provider = translationFields.provider.value;
+  translationFields.endpoint.value = provider === "openrouter"
+    ? "https://openrouter.ai/api/v1" : "http://127.0.0.1:1234/v1";
+  translationFields.apiKey.value = "";
+  translationFields.apiKey.placeholder = provider === "local" ? "Optional" : "Required";
+  translationFields.model.value = "";
+});
 document.querySelector("#local-translate-toggle").addEventListener("click", () => {
   if (!outputTools.config().model.trim()) { showOutputTools({ config: outputTools.config() }); openTranslationConfig(); return; }
   const local = !outputTools.config().local;
@@ -3969,9 +3979,15 @@ document.querySelector("#translation-load-models").addEventListener("click", asy
   event.currentTarget.disabled = true;
   translationConfigStatus.textContent = "Loading models...";
   try {
+    const provider = translationFields.provider.value;
     const url = new URL(translationFields.endpoint.value);
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) throw new Error("Use a localhost API base URL");
-    const ids = await listModels({ provider: "local", endpoint: translationFields.endpoint.value });
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error("Use an http or https API base URL");
+    if (provider === "local" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      throw new Error("Local translation requires a localhost API base URL");
+    if (provider === "openrouter" && !translationFields.apiKey.value.trim()) throw new Error("Enter an OpenRouter API key");
+    const ids = await listModels({
+      provider, endpoint: translationFields.endpoint.value, apiKey: translationFields.apiKey.value.trim(),
+    });
     document.querySelector("#translation-models").replaceChildren(...ids.map((id) => Object.assign(document.createElement("option"), { value: id })));
     translationConfigStatus.textContent = ids.length ? `Found ${ids.length} models.` : "The server listed no models.";
   } catch (error) { translationConfigStatus.textContent = `Could not load models: ${error.message}`; }
@@ -3980,13 +3996,17 @@ document.querySelector("#translation-load-models").addEventListener("click", asy
 translationConfig.querySelector("form").addEventListener("submit", (event) => {
   if (event.submitter?.value !== "save") return;
   try {
+    const provider = translationFields.provider.value;
     const endpoint = translationFields.endpoint.value.trim();
     const url = new URL(endpoint);
-    if (!["http:", "https:"].includes(url.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-      throw new Error("Use a localhost API base URL");
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error("Use an http or https API base URL");
+    if (provider === "local" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      throw new Error("Local translation requires a localhost API base URL");
+    const apiKey = translationFields.apiKey.value.trim();
+    if (provider === "openrouter" && !apiKey) throw new Error("Enter an OpenRouter API key");
     const model = translationFields.model.value.trim(), language = translationFields.language.value.trim();
     if (!model || !language) throw new Error("Choose a translation model and target language");
-    outputTools.configure({ endpoint, model, language });
+    outputTools.configure({ provider, endpoint, apiKey, model, language });
   } catch (error) { event.preventDefault(); translationConfigStatus.textContent = error.message; }
 });
 translationConfig.addEventListener("keydown", (event) => event.stopPropagation());

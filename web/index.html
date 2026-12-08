@@ -102,7 +102,7 @@
     </form>
     <aside id="compatibility" hidden aria-label="Compatibility report"></aside>
     <aside id="local-translation" hidden aria-labelledby="local-translation-heading" translate="no">
-      <h2 id="local-translation-heading">Local translation</h2>
+      <h2 id="local-translation-heading">Translation</h2>
       <p id="local-translation-status" role="status"></p>
       <pre id="local-translation-text"></pre>
     </aside>
@@ -153,8 +153,8 @@
         <button id="llm-toggle" class="ui-button" aria-haspopup="dialog" title="Choose the language model that lets characters reply in Interaction History">LLM… <span id="llm-state" class="menu-state"></span></button>
         <label class="checkbox-control" title="Translate the game's Japanese text on this device as it is printed"><input id="translate-toggle" type="checkbox"><span>Translate Japanese <span id="translate-state" class="menu-state"></span></span></label>
         <label class="checkbox-control"><input id="clipboard-toggle" type="checkbox"><span>Auto-copy game text</span></label>
-        <label class="checkbox-control"><input id="local-translate-toggle" type="checkbox"><span>Local-model translation</span></label>
-        <button id="local-translate-configure" class="ui-button" aria-haspopup="dialog">Translation model…</button>
+        <label class="checkbox-control"><input id="local-translate-toggle" type="checkbox"><span>Model translation</span></label>
+        <button id="local-translate-configure" class="ui-button" aria-haspopup="dialog" disabled>Translation model…</button>
       </div>
       <h3>Interpreter</h3>
       <div class="settings-actions">
@@ -203,10 +203,17 @@
     <form method="dialog">
       <div class="llm-config-body">
         <h2 id="translation-config-title">Translation model</h2>
-        <p>Uses a local OpenAI-compatible server. LM Studio: <code>http://127.0.0.1:1234/v1</code>.</p>
+        <p>Use a local model or OpenRouter. Cloud translation sends game text to OpenRouter; its API key is stored unencrypted in this browser.</p>
         <div class="llm-config-fields">
+          <label for="translation-provider">Provider</label>
+          <select id="translation-provider" name="provider">
+            <option value="local">Local (OpenAI-compatible)</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
           <label for="translation-endpoint">API base URL</label>
           <input id="translation-endpoint" name="endpoint" type="url" required spellcheck="false">
+          <label for="translation-api-key">API key</label>
+          <input id="translation-api-key" name="apiKey" type="password" autocomplete="off" spellcheck="false">
           <label for="translation-model">Model</label>
           <span class="llm-config-row"><input id="translation-model" name="model" list="translation-models" required spellcheck="false"><button id="translation-load-models" class="ui-button ui-button--small" type="button">Load models</button></span>
           <datalist id="translation-models"></datalist>

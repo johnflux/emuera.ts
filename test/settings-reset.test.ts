@@ -13,7 +13,10 @@ function harness({ debug = false, busy = false, confirm = true } = {}) {
     ["settings", JSON.stringify({ font: "Game Fon", fontSize: 24 })],
     ["auto", "0"], ["debug", "1"], ["llm", "saved credentials"],
   ]);
-  const output = { clipboard: true, local: true, endpoint: "http://localhost:9999/v1", model: "my-model", language: "French" };
+  const output = {
+    clipboard: true, local: true, provider: "local", endpoint: "http://localhost:9999/v1",
+    apiKey: "", model: "my-model", language: "French",
+  };
   const calls: string[] = [];
   const errors: string[] = [];
   const state = {
@@ -47,10 +50,56 @@ test("Reset all restores display settings without erasing model configuration", 
   assert.equal(h.storage.has("auto"), false);
   assert.equal(h.storage.has("debug"), false);
   assert.equal(h.storage.get("llm"), "saved credentials");
-  assert.deepEqual(h.output, { clipboard: false, local: false, endpoint: "http://localhost:9999/v1", model: "my-model", language: "French" });
+  assert.deepEqual(h.output, {
+    clipboard: false, local: false, provider: "local", endpoint: "http://localhost:9999/v1",
+    apiKey: "", model: "my-model", language: "French",
+  });
   assert.equal(h.state.autoAdvanceToggle.checked, false);
   assert.equal(h.state.debugButton.checked, false);
   assert.deepEqual(h.calls, ["controller", "auto", "history", "translation", "display"]);
+});
+
+test("translation configuration is available only when model translation is enabled", () => {
+  const showSource = source.slice(source.indexOf("function showOutputTools("),
+    source.indexOf("showOutputTools({ config: outputTools.config() });"));
+  const toggleStart = source.indexOf('document.querySelector("#local-translate-toggle").addEventListener');
+  const toggleSource = source.slice(toggleStart, source.indexOf('document.querySelector("#local-translate-configure").addEventListener', toggleStart));
+  const elements: Record<string, { checked?: boolean; disabled?: boolean; hidden?: boolean; textContent?: string;
+    addEventListener?: (_event: string, handler: () => void) => void }> = {
+    "#clipboard-toggle": {}, "#local-translate-toggle": {}, "#local-translate-configure": {},
+    "#local-translation": {}, "#local-translation-status": {},
+  };
+  let click = () => {};
+  elements["#local-translate-toggle"]!.addEventListener = (_event, handler) => { click = handler; };
+  let config = { clipboard: false, local: false, model: "" };
+  let opened = 0, disabledOnDevice = 0;
+  const context = {
+    document: { querySelector: (selector: string) => elements[selector] },
+    outputTools: {
+      config: () => config,
+      configure: (values: Partial<typeof config>) => {
+        config = { ...config, ...values };
+        show({ config });
+      },
+    },
+    openTranslationConfig: () => { opened++; },
+    translation: { enabled: () => true, setEnabled: () => { disabledOnDevice++; } },
+    message: () => {},
+  };
+  const show = runInNewContext(`${showSource}\n${toggleSource}\nshowOutputTools`, context);
+  show({ config });
+  assert.equal(elements["#local-translate-configure"]!.disabled, true);
+  elements["#local-translate-toggle"]!.checked = true;
+  click();
+  assert.equal(opened, 1);
+  assert.equal(elements["#local-translate-toggle"]!.checked, false);
+  assert.equal(elements["#local-translate-configure"]!.disabled, true);
+  config.model = "model";
+  click();
+  assert.equal(disabledOnDevice, 1);
+  assert.equal(elements["#local-translate-configure"]!.disabled, false);
+  click();
+  assert.equal(elements["#local-translate-configure"]!.disabled, true);
 });
 
 test("Reset all confirms debug restart before changing anything and respects cancellation", async () => {

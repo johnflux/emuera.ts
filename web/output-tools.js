@@ -1,5 +1,8 @@
 const STORAGE_KEY = "era-typescript.output-tools";
-const DEFAULTS = { clipboard: false, local: false, endpoint: "http://127.0.0.1:1234/v1", model: "", language: "English" };
+const DEFAULTS = {
+  clipboard: false, local: false, provider: "local", endpoint: "http://127.0.0.1:1234/v1",
+  apiKey: "", model: "", language: "English",
+};
 
 export function gameOutputText(outputs) {
   let text = "";

@@ -1429,8 +1429,9 @@ The large **Reset all** button beside Close restores the main Settings controls:
 game-default font and colors,
 Auto controller mode, auto-continue off, platform-default character history and
 built-in translation, clipboard/local-model translation off, and debug mode off.
-Translation-model endpoint, model and language, and LLM configuration are
-preserved. Resetting an active debug run asks for confirmation before restarting;
+Translation-model provider, endpoint, API key, model and language, and LLM
+configuration are preserved. Resetting an active debug run asks for confirmation
+before restarting;
 cancelling leaves all settings unchanged.
 Shared directional navigation focuses editable controls without entering edit
 mode. Enter/A activates them; a pointer click edits directly. Escape/B leaves

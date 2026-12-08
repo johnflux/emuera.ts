@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-type Config = { clipboard: boolean; local: boolean; endpoint: string; model: string; language: string };
+type Config = { clipboard: boolean; local: boolean; provider: string; endpoint: string; apiKey: string; model: string; language: string };
 type State = { config?: Config; error?: string; text?: string; translating?: boolean };
 type TranslationRequest = Config & { text: string; signal: AbortSignal };
 type Tools = { publish(text: string): void; configure(values: Partial<Config>): void; config(): Config };
@@ -49,6 +49,7 @@ test("clipboard and local translation default off, persist toggles, and copy ori
   const { tools, copied, states, flush, saved } = harness();
   assert.equal(tools.config().clipboard, false);
   assert.equal(tools.config().local, false);
+  assert.equal(tools.config().provider, "local");
   tools.publish("Original game text");
   await flush();
   assert.deepEqual(copied, []);
@@ -99,7 +100,8 @@ test("resetting text-tool toggles preserves translation model settings and cance
   tools.configure({ clipboard: false, local: false });
   assert.equal(signal?.aborted, true);
   assert.deepEqual(JSON.parse(JSON.stringify(tools.config())), {
-    clipboard: false, local: false, endpoint: "http://localhost:9999/v1", model: "custom", language: "French",
+    clipboard: false, local: false, provider: "local", endpoint: "http://localhost:9999/v1",
+    apiKey: "", model: "custom", language: "French",
   });
   assert.equal(JSON.parse([...saved.values()][0]!).model, "custom");
 });
@@ -122,9 +124,11 @@ test("browser clipboard denial is ignored without showing an error", async () =>
   assert.ok(!states.some((state) => state.error?.includes("Could not copy game text")));
 });
 
-test("local model translation reuses the proxy without chat tools or JSON mode", async () => {
+test("translation reuses the proxy without chat tools or JSON mode", async () => {
   const source = readFileSync(new URL("../web/llm.js", import.meta.url), "utf8").replaceAll("export ", "");
-  const requests: { endpoint: string; payload: { messages: { role: string; content: string }[]; tools?: unknown; response_format?: unknown; model: string } }[] = [];
+  const requests: { provider: string; endpoint: string; apiKey: string; payload: {
+    messages: { role: string; content: string }[]; tools?: unknown; response_format?: unknown; model: string;
+  } }[] = [];
   const translate = vm.runInNewContext(source + "\ntranslateGameText", {
     URL, performance,
     fetch: async (_url: string, init: { body: string }) => {
@@ -137,8 +141,21 @@ test("local model translation reuses the proxy without chat tools or JSON mode",
   assert.equal(requests[0]!.payload.messages[1]!.content, "Game text");
   assert.equal(requests[0]!.payload.tools, undefined);
   assert.equal(requests[0]!.payload.response_format, undefined);
+  assert.equal(requests[0]!.provider, "local");
+  assert.equal(requests[0]!.apiKey, "");
   await assert.rejects(translate({ endpoint: "https://remote.example/v1", model: "gemma", language: "English", text: "Private" }), /localhost/);
-  assert.equal(requests.length, 1);
+  assert.equal(await translate({
+    provider: "openrouter", endpoint: "https://openrouter.ai/api/v1", apiKey: "test-key",
+    model: "openai/gpt-4o-mini", language: "English", text: "Cloud text",
+  }), "Hello");
+  assert.equal(requests[1]!.provider, "openrouter");
+  assert.equal(requests[1]!.endpoint, "https://openrouter.ai/api/v1");
+  assert.equal(requests[1]!.apiKey, "test-key");
+  await assert.rejects(translate({
+    provider: "openrouter", endpoint: "https://openrouter.ai/api/v1", model: "model",
+    language: "English", text: "Cloud text",
+  }), /API key/);
+  assert.equal(requests.length, 2);
 });
 
 test("desktop clipboard writes use Electron IPC and reject non-game frames and oversized text", () => {
