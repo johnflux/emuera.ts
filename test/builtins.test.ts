@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { displayDefaults, emptyGame, indexScript, type Game } from "../src/loader.js";
 import { BUILTIN_FUNCTIONS, Runtime, type RuntimeOptions, type Snapshot } from "../src/runtime.js";
 import { EraError } from "../src/model.js";
+import { expandModifiers } from "../src/regex.js";
 
 function runtime(source: string, configure?: (game: Game) => void, options: RuntimeOptions = {}): Runtime {
   const game = emptyGame();
@@ -1732,6 +1733,28 @@ RETURN`, undefined, { jit }).start();
     const expected = ["1 1", "1 0", "1 0", "1 0", "4 1", "NUE matched", "0", "1 3 BC C"];
     assert.deepEqual(texts(result), Array.from({ length: 5 }, () => expected).flat());
   }
+});
+
+test("modifier groups expand to equivalent patterns for Node.js 22", () => {
+  // [pattern with modifiers, flags, text, matches]. Expected values also hold for native modifiers.
+  const cases: [string, string, string, string[]][] = [
+    ["^(?i:nue)$|(?i:houjuu)", "", "NUE HOuJuU", ["HOuJuU"]],
+    ["a(?i:b(?-i:c)d)", "", "aBcD aBCD ABcD", ["aBcD"]],
+    ["(?-i:a)b", "i", "aB AB ab", ["aB", "ab"]],
+    ["(?i:[a-c]+)x", "", "AbCx AbCX", ["AbCx"]],
+    ["(?i:[^a-c])", "", "aBCd", ["d"]],
+    ["(?i:[-a])", "", "-A,", ["-", "A"]],
+    ["(?i:é|ω|я)", "", "É Ω Я", ["É", "Ω", "Я"]],
+    ["(?i:\\u0061{2})", "", "aA", ["aA"]],
+    ["(?i:k)", "", "K\u212a", ["K", "\u212a"]],
+    ["(?i:茶)\\[(?i:x)\\]", "", "茶[X]", ["茶[X]"]],
+    ["a(?s:.)b.c", "", "a\nb\nc a\nb-c", ["a\nb-c"]],
+    ["(?m:^b$)", "", "a\nb\nc", ["b"]],
+    ["(?<=(?i:a))(?<n>b)", "", "AbB", ["b"]],
+  ];
+  for (const [pattern, flags, input, expected] of cases)
+    assert.deepEqual(input.match(new RegExp(expandModifiers(pattern, flags), "gu")) ?? [], expected, pattern);
+  assert.throws(() => expandModifiers("(?i:(a)\\1)"), /back-reference/);
 });
 
 test("FORM conditionals close at the next \\@ like Emuera, with literal quotes in arms", () => {

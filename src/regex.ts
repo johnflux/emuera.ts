@@ -50,6 +50,74 @@ function regexSyntax(pattern: string): string {
   return result;
 }
 
+/** V8 before 12.5 (Node 22) rejects modifier groups such as (?i:a). */
+const nativeModifiers = ((): boolean => {
+  try { new RegExp("(?i:a)", "u"); return true; }
+  catch (error) { if (error instanceof SyntaxError) return false; throw error; }
+})();
+
+let casedCharacters: string | undefined;
+const caseVariants = new Map<string, string>();
+/** Every character that only a case-insensitive match of this class body or single atom accepts, as V8 folds case. */
+function caseInsensitiveExtras(body: string): string {
+  const known = caseVariants.get(body);
+  if (known !== undefined) return known;
+  if (casedCharacters === undefined) {
+    casedCharacters = "";
+    const cased = /[\p{Changes_When_Casemapped}\p{Changes_When_Casefolded}]/u;
+    for (let code = 0; code < 0x20000; code++) {
+      const c = String.fromCodePoint(code);
+      if (cased.test(c)) casedCharacters += c;
+    }
+  }
+  const exact = new RegExp(`[${body}]`, "u");
+  const extras = (casedCharacters.match(new RegExp(`[${body}]`, "giu")) ?? []).filter((c) => !exact.test(c)).join("");
+  if (caseVariants.size >= 4096) caseVariants.clear();
+  caseVariants.set(body, extras);
+  return extras;
+}
+
+/**
+ * Rewrites a pattern with (?ims-ims:...) groups to one without them, for engines that lack modifiers. The result
+ * needs no i, m or s flag: those passed in `flags` are written into the pattern too. Capture numbers don't change.
+ */
+export function expandModifiers(pattern: string, flags = ""): string {
+  type Options = { i: boolean; m: boolean; s: boolean };
+  const scopes: Options[] = [{ i: flags.includes("i"), m: flags.includes("m"), s: flags.includes("s") }];
+  const lineEnd = "\\n\\r\\u2028\\u2029";
+  const atom = /\\(?:u\{[0-9a-fA-F]+\}|u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|c[a-zA-Z]|[pP]\{[^}]*\}|k<[^>]*>|[1-9]\d*|[^])|\[(?:\\[^]|[^\]\\])*\]|\(\?(?:<[^=!>][^>]*>|<?[=!]|[ims]*(?:-[ims]+)?:)|\{\d+(?:,\d*)?\}|[^]/uy;
+  let result = "";
+  for (let match; (match = atom.exec(pattern));) {
+    const token = match[0], options = scopes.at(-1)!;
+    const modifier = /^\(\?([ims]*)(?:-([ims]+))?:$/.exec(token);
+    if (modifier) {
+      const next = { ...options };
+      for (const name of modifier[1]!) next[name as keyof Options] = true;
+      for (const name of modifier[2] ?? "") next[name as keyof Options] = false;
+      scopes.push(next);
+      result += "(?:";
+    } else if (token.startsWith("(")) { scopes.push(options); result += token; }
+    else if (token === ")") { if (scopes.length > 1) scopes.pop(); result += token; }
+    else if (token === "." && options.s) result += "[^]";
+    else if (token === "^" && options.m) result += `(?<![^${lineEnd}])`;
+    else if (token === "$" && options.m) result += `(?![^${lineEnd}])`;
+    else if (!options.i || /^(?:[.^$*+?|]|\{\d.*\})$/.test(token)) result += token;
+    else if (/^\\(?:k<|[1-9])/.test(token))
+      throw new EraError(`Invalid regular expression: case-insensitive back-reference ${token} beside inline options needs Node.js 23 or newer`);
+    else if (token.length > 1 && token.startsWith("[")) {
+      const negated = token[1] === "^";
+      const body = token.slice(negated ? 2 : 1, -1);
+      const extras = body ? caseInsensitiveExtras(body) : "";
+      // The extras go first, so a leading literal hyphen must not turn into a range.
+      result += extras ? `[${negated ? "^" : ""}${extras}${body.startsWith("-") ? "\\" : ""}${body}]` : token;
+    } else {
+      const extras = /^[[\]{}]$/.test(token) ? "" : caseInsensitiveExtras(token);
+      result += extras ? `[${extras}${token}]` : token;
+    }
+  }
+  return result;
+}
+
 /** Compiles a .NET pattern using the runtime's current JavaScript translation. */
 export function compileRegex(pattern: string): RegExp {
   let source = pattern;
@@ -64,7 +132,13 @@ export function compileRegex(pattern: string): RegExp {
   source = source.replace(/\\(.)/g, (escape: string, character: string) =>
     /^[ ,#=!:%&@<>;"'`~]$/.test(character) ? character : escape);
   source = regexCharacterClasses(source);
-  try { return new RegExp(source, flags); }
+  try {
+    if (!nativeModifiers && /\(\?(?:[ims]+(?:-[ims]+)?|-[ims]+):/.test(source)) {
+      source = expandModifiers(source, flags);
+      flags = "gu";
+    }
+    return new RegExp(source, flags);
+  }
   catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     throw new EraError(`Invalid regular expression: ${error.message}`);
