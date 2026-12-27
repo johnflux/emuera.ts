@@ -3,7 +3,7 @@
 A browser-based interpreter for Emuera/ERB games, written in TypeScript.
 It hot-patches the game for UI improvements and speed.
 
-![Emuera.ts gameplay screenshot](docs/main_screenshot.png)
+![A small demo game running in Emuera.ts, with its screen redrawn by a hotpatch](docs/main_screenshot.png)
 
 ![Emuera.ts game library screenshot](docs/game_select_screenshot.png)
 
